@@ -1,0 +1,20 @@
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+captures/
+.externalNativeBuild/
+.cxx/
+*.hprof
+.kotlin/
+
+# Dev secrets - NEVER commit
+**/WalletConfigSecrets.kt
+keystore.properties
+*.jks
+*.keystore
+
+# Release APK artifacts
+*.apk

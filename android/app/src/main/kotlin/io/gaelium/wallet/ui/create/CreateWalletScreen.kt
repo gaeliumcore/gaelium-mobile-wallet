@@ -1,0 +1,207 @@
+package io.gaelium.wallet.ui.create
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import io.gaelium.wallet.ui.common.MIN_PASSWORD_LENGTH
+import io.gaelium.wallet.ui.common.PasswordTextField
+import io.gaelium.wallet.ui.common.SecureScreen
+import io.gaelium.wallet.ui.theme.GaeliumAccent
+import io.gaelium.wallet.ui.theme.GaeliumBlack
+import io.gaelium.wallet.ui.theme.GaeliumGrey
+import io.gaelium.wallet.ui.theme.GaeliumWhite
+
+/**
+ * Create wallet screen.
+ *
+ * Password handling: Compose TextField requires String (immutable in JVM,
+ * cannot be zeroed). We keep local String state for the UI fields and convert
+ * to CharArray on "Create" click, immediately clearing the local Strings.
+ * The ViewModel zeroes both CharArrays in a finally block.
+ */
+@Composable
+fun CreateWalletScreen(
+    onCreateSuccess: () -> Unit,
+    onBackToStart: () -> Unit,
+    viewModel: CreateWalletViewModel = viewModel(factory = CreateWalletViewModel.Factory),
+) {
+    SecureScreen()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(state) {
+        if (state is CreateWalletUiState.Success) {
+            onCreateSuccess()
+        }
+    }
+
+    var name by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    val isLoading = state is CreateWalletUiState.Loading
+
+    val formValid = name.trim().isNotEmpty()
+            && password.length >= MIN_PASSWORD_LENGTH
+            && password == confirmPassword
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = GaeliumWhite,
+        unfocusedTextColor = GaeliumWhite,
+        focusedBorderColor = GaeliumAccent,
+        unfocusedBorderColor = GaeliumGrey,
+        focusedLabelColor = GaeliumAccent,
+        unfocusedLabelColor = GaeliumGrey,
+        cursorColor = GaeliumAccent,
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(GaeliumBlack)
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .imePadding()
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Top,
+    ) {
+        Spacer(modifier = Modifier.height(32.dp))
+
+        Text(
+            text = "Create a wallet",
+            color = GaeliumWhite,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(bottom = 32.dp),
+        )
+
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            label = { Text("Wallet name") },
+            singleLine = true,
+            enabled = !isLoading,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            colors = fieldColors,
+        )
+
+        PasswordTextField(
+            value = password,
+            onValueChange = { password = it },
+            label = { Text("Password (min 10 characters)") },
+            enabled = !isLoading,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            colors = fieldColors,
+        )
+
+        PasswordTextField(
+            value = confirmPassword,
+            onValueChange = { confirmPassword = it },
+            label = { Text("Confirm password") },
+            enabled = !isLoading,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            colors = fieldColors,
+        )
+
+        Text(
+            text = "Your password cannot be recovered. Write it down somewhere safe.",
+            color = GaeliumGrey,
+            fontSize = 12.sp,
+            fontStyle = FontStyle.Italic,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp),
+        )
+
+        // Error message from VM (backend failures only — form validation is live via button state).
+        val error = state as? CreateWalletUiState.Error
+        if (error != null) {
+            Text(
+                text = error.message,
+                color = GaeliumAccent,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+            )
+        }
+
+        if (isLoading) {
+            CircularProgressIndicator(
+                color = GaeliumAccent,
+                modifier = Modifier.padding(vertical = 16.dp),
+            )
+        } else {
+            Button(
+                onClick = {
+                    val pwChars = password.toCharArray()
+                    val confirmChars = confirmPassword.toCharArray()
+                    password = ""
+                    confirmPassword = ""
+                    viewModel.create(name, pwChars, confirmChars)
+                },
+                enabled = formValid,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 16.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = GaeliumAccent,
+                    contentColor = GaeliumBlack,
+                ),
+            ) {
+                Text(
+                    "Create",
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            }
+        }
+
+        Button(
+            onClick = onBackToStart,
+            enabled = !isLoading,
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = GaeliumAccent,
+                contentColor = GaeliumBlack,
+            ),
+        ) {
+            Text(
+                "Back",
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
+        }
+    }
+}

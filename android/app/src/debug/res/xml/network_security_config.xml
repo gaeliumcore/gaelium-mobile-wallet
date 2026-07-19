@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Debug default: no cleartext except explicit overrides below -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <!-- Debug: allow cleartext on N1 LAN dev server (192.168.0.110) -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.0.110</domain>
+    </domain-config>
+
+    <!-- ElectrumX servers: same pins as release -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">electrum1.gaelium.io</domain>
+        <domain includeSubdomains="false">electrum2.gaelium.io</domain>
+        <domain includeSubdomains="false">electrum3.gaelium.io</domain>
+        <pin-set expiration="2036-07-18">
+            <!-- node1 SPKI SHA-256 -->
+            <pin digest="SHA-256">PivT7fAgMCADGBJyeZqSV/+3M55SAIu1SUx7YZT3xOA=</pin>
+            <!-- node2 SPKI SHA-256 -->
+            <pin digest="SHA-256">cTQg8kwHeplzVebABxC1fGgl4XPUg2C7ky2tKlV0qDg=</pin>
+            <!-- node3 SPKI SHA-256 -->
+            <pin digest="SHA-256">mGXPtRkYo99pyzddKp0BJ41AWYs6Pg0eVs1y9py2lOI=</pin>
+        </pin-set>
+    </domain-config>
+</network-security-config>

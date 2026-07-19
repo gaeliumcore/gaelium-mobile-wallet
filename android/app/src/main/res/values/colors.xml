@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="gaelium_black">#FF0A0F1A</color>
+    <color name="gaelium_white">#FFE8ECF4</color>
+    <color name="gaelium_grey">#FF8A96AD</color>
+    <color name="gaelium_accent">#FF0DB584</color>
+</resources>
