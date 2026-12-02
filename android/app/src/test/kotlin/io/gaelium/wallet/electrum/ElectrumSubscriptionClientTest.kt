@@ -1,7 +1,6 @@
 package io.gaelium.wallet.electrum
 
 import io.gaelium.wallet.network.pool.ServerPool
-import io.gaelium.wallet.network.pool.ServerPoolPersistence
 import io.gaelium.wallet.network.tls.ServerFingerprint
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -22,14 +21,10 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class ElectrumSubscriptionClientTest {
 
-    private class InMemoryPersistence(private var index: Int? = 0) : ServerPoolPersistence {
-        override fun getPrimaryIndex(): Int? = index
-        override fun setPrimaryIndex(index: Int) { this.index = index }
-    }
 
     private val stubServer = ServerFingerprint("stub", 50002, ByteArray(32))
 
-    private fun stubPool() = ServerPool(listOf(stubServer), InMemoryPersistence())
+    private fun stubPool() = ServerPool(listOf(stubServer))
 
     /** Stub ConnectionFactory (not used when transportFactory is provided). */
     private val stubFactory = object : ConnectionFactory {

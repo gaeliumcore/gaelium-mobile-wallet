@@ -35,9 +35,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.gaelium.wallet.ui.accounts.AccountPickerDialog
+import io.gaelium.wallet.ui.accounts.AccountsViewModel
+import io.gaelium.wallet.ui.accounts.ActiveAccountChip
 import io.gaelium.wallet.ui.common.TxCard
 import io.gaelium.wallet.ui.home.HomeUiState
 import io.gaelium.wallet.ui.home.HomeViewModel
+import io.gaelium.wallet.ui.home.pendingMaturingLine
 import io.gaelium.wallet.ui.theme.GaeliumAccent
 import io.gaelium.wallet.ui.theme.GaeliumBlack
 import io.gaelium.wallet.ui.theme.GaeliumGrey
@@ -52,10 +56,28 @@ fun HomeScreen(
     onNavigateToHistory: () -> Unit = {},
     onNavigateToTxDetail: (String) -> Unit = {},
     viewModel: HomeViewModel = viewModel(factory = HomeViewModel.Factory),
+    accountsViewModel: AccountsViewModel = viewModel(factory = AccountsViewModel.Factory),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val recentTxs by viewModel.recentTxs.collectAsStateWithLifecycle()
     var showFullBalance by remember { mutableStateOf(false) }
+
+    // Account selector: only from two accounts on.
+    val showSelector by accountsViewModel.showSelector.collectAsStateWithLifecycle()
+    val accounts by accountsViewModel.accounts.collectAsStateWithLifecycle()
+    val balances by accountsViewModel.balances.collectAsStateWithLifecycle()
+    var showAccountList by remember { mutableStateOf(false) }
+    if (showSelector && showAccountList) {
+        AccountPickerDialog(
+            accounts = accounts,
+            balances = balances,
+            onChoose = { index ->
+                showAccountList = false
+                accountsViewModel.select(index)
+            },
+            onDismiss = { showAccountList = false },
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -87,6 +109,14 @@ fun HomeScreen(
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                 )
+                if (showSelector) {
+                    accounts.firstOrNull { it.isActive }?.let { active ->
+                        ActiveAccountChip(name = active.name, onClick = {
+                            accountsViewModel.loadBalances()
+                            showAccountList = true
+                        })
+                    }
+                }
             }
             IconButton(onClick = onNavigateToSettings) {
                 Icon(
@@ -127,7 +157,7 @@ fun HomeScreen(
                 }
                 is HomeUiState.Success -> {
                     Text(
-                        text = "${GaelFormatter.formatGaelAdaptive(s.confirmedSats)} GAEL",
+                        text = "${GaelFormatter.formatGaelAdaptive(s.totalSats)} GAEL",
                         color = GaeliumWhite,
                         fontSize = 32.sp,
                         fontWeight = FontWeight.Bold,
@@ -135,10 +165,10 @@ fun HomeScreen(
                             .padding(top = 8.dp)
                             .clickable { showFullBalance = true },
                     )
-                    if (s.unconfirmedSats != 0L) {
-                        val sign = if (s.unconfirmedSats > 0) "+" else ""
+                    // Same words and numbers as the Send screen, only if non-zero.
+                    s.detailLine?.let { line ->
                         Text(
-                            text = "${sign}${GaelFormatter.formatGaelAdaptive(s.unconfirmedSats)} GAEL unconfirmed",
+                            text = line,
                             color = GaeliumGrey,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(top = 4.dp),
@@ -158,14 +188,13 @@ fun HomeScreen(
                             text = {
                                 Column {
                                     Text(
-                                        text = "${GaelFormatter.formatGaelFull(s.confirmedSats)} GAEL",
+                                        text = "${GaelFormatter.formatGaelFull(s.totalSats)} GAEL",
                                         color = GaeliumWhite,
                                         fontSize = 16.sp,
                                     )
-                                    if (s.unconfirmedSats != 0L) {
-                                        val signFull = if (s.unconfirmedSats > 0) "+" else ""
+                                    pendingMaturingLine(s.pendingSats, s.maturingSats, GaelFormatter::formatGaelFull)?.let { line ->
                                         Text(
-                                            text = "${signFull}${GaelFormatter.formatGaelFull(s.unconfirmedSats)} GAEL unconfirmed",
+                                            text = line,
                                             color = GaeliumGrey,
                                             fontSize = 14.sp,
                                             modifier = Modifier.padding(top = 4.dp),

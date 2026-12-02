@@ -24,6 +24,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.Spacer
+import io.gaelium.wallet.ui.theme.GaeliumRed
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -61,7 +63,7 @@ fun SendScreen(
                 ?.getStateFlow<String?>(ScanQrResultKey, null)
                 ?.collect { scannedPayload ->
                     if (scannedPayload != null) {
-                        viewModel.onRecipientChange(scannedPayload)
+                        viewModel.onAddressScanned(scannedPayload)
                         backStackEntry.savedStateHandle[ScanQrResultKey] = null
                     }
                 }
@@ -87,17 +89,50 @@ fun SendScreen(
         )
 
         Text(
-            text = "Available: ${io.gaelium.wallet.util.GaelFormatter.formatGaelAdaptive(state.availableSats)} GAEL",
+            text = "Available to send: ${io.gaelium.wallet.util.GaelFormatter.formatGaelAdaptive(state.availableSats)} GAEL",
             color = GaeliumGrey,
             fontSize = 13.sp,
-            modifier = Modifier.padding(bottom = 24.dp),
+            modifier = Modifier.padding(bottom = if (state.pendingSats != 0L || state.maturingSats != 0L) 4.dp else 24.dp),
         )
+        state.balanceError?.let { message ->
+            Text(
+                text = message,
+                color = GaeliumGrey,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(bottom = 16.dp),
+            )
+        }
+        if (state.pendingSats != 0L) {
+            Text(
+                text = "Pending: ${io.gaelium.wallet.util.GaelFormatter.formatGaelAdaptive(state.pendingSats)} GAEL",
+                color = GaeliumGrey,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+        }
+        if (state.maturingSats != 0L) {
+            Text(
+                text = "Maturing: ${io.gaelium.wallet.util.GaelFormatter.formatGaelAdaptive(state.maturingSats)} GAEL",
+                color = GaeliumGrey,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+        }
+        if (state.pendingSats != 0L || state.maturingSats != 0L) {
+            Spacer(modifier = Modifier.padding(bottom = 16.dp))
+        }
 
         OutlinedTextField(
             value = state.recipient,
             onValueChange = viewModel::onRecipientChange,
             label = { Text("Recipient address") },
-            singleLine = true,
+            // The whole address must stay visible so that its start AND its end
+            // can be checked before sending: it wraps instead of scrolling
+            // sideways (a single-line field showed only part of it).
+            singleLine = false,
+            minLines = 1,
+            maxLines = 3,
+            textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace),
             trailingIcon = if (navController != null) {
                 {
                     IconButton(onClick = { navController.navigate(Destinations.SCAN_QR) }) {
@@ -118,6 +153,11 @@ fun SendScreen(
             onValueChange = viewModel::onAmountChange,
             label = { Text("Amount (GAEL)") },
             singleLine = true,
+            trailingIcon = {
+                TextButton(onClick = viewModel::onMaxClicked, enabled = state.availableSats > 0) {
+                    Text("Max", color = GaeliumAccent, fontWeight = FontWeight.SemiBold)
+                }
+            },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
             colors = fieldColors(),
@@ -139,8 +179,17 @@ fun SendScreen(
             )
         }
 
+        state.maxInfo?.let { info ->
+            Text(
+                text = info,
+                color = GaeliumGrey,
+                fontSize = 12.sp,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            )
+        }
+
         Text(
-            text = "Estimated fee: ${state.estimatedFeeSats} sats",
+            text = "The exact network fee is shown before you confirm.",
             color = GaeliumGrey,
             fontSize = 11.sp,
             modifier = Modifier.padding(bottom = 24.dp),
@@ -180,13 +229,17 @@ fun SendScreen(
         }
     }
 
-    // Confirm dialog before broadcast
-    if (state.confirmVisible) {
-        ConfirmSendDialog(
-            state = state,
+    // The transaction is built before the dialog; the dialog shows ITS
+    // numbers and Confirm sends exactly it.
+    when (val c = state.confirmation) {
+        SendUiState.Confirmation.None -> Unit
+        SendUiState.Confirmation.Preparing -> PreparingDialog(onCancel = viewModel::onConfirmDismissed)
+        is SendUiState.Confirmation.Ready -> ConfirmSendDialog(
+            ready = c,
             onDismiss = viewModel::onConfirmDismissed,
             onConfirm = viewModel::onConfirmClicked,
         )
+        is SendUiState.Confirmation.Refused -> CannotSendDialog(c.message, viewModel::onConfirmDismissed)
     }
 
     // Broadcast lifecycle overlays
@@ -199,24 +252,56 @@ fun SendScreen(
 }
 
 @Composable
+private fun PreparingDialog(onCancel: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Preparing transaction", color = GaeliumWhite) },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                CircularProgressIndicator(color = GaeliumAccent)
+                Text(
+                    "Checking your coins and computing the exact fee.",
+                    color = GaeliumGrey,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onCancel) { Text("Cancel", color = GaeliumGrey) }
+        },
+        containerColor = GaeliumBlack,
+    )
+}
+
+@Composable
 private fun ConfirmSendDialog(
-    state: SendUiState,
+    ready: SendUiState.Confirmation.Ready,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    val amountSats = ((state.amountText.toDoubleOrNull() ?: 0.0) * 100_000_000).toLong()
-    val feeSats = state.estimatedFeeSats
-    val totalDebitSats = amountSats + feeSats
-
+    val plan = ready.plan
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Confirm transaction", color = GaeliumWhite) },
         text = {
             Column {
-                DialogRow("To:", state.recipient, mono = true)
-                DialogRow("Amount:", "${io.gaelium.wallet.util.GaelFormatter.formatGaelFull(amountSats)} GAEL")
-                DialogRow("Fee (est.):", "${io.gaelium.wallet.util.GaelFormatter.formatGaelFull(feeSats)} GAEL")
-                DialogRow("Total debit:", "${io.gaelium.wallet.util.GaelFormatter.formatGaelFull(totalDebitSats)} GAEL")
+                // From two accounts on: the account spent from.
+                io.gaelium.wallet.ui.accounts.fromAccountName(plan)?.let { DialogRow("From:", it) }
+                DialogRow("To:", plan.recipient.toString(), mono = true)
+                DialogRow("Amount:", "${io.gaelium.wallet.util.GaelFormatter.formatGaelFull(plan.amountSats)} GAEL")
+                DialogRow("Network fee:", "${io.gaelium.wallet.util.GaelFormatter.formatGaelFull(plan.feeSats)} GAEL")
+                DialogRow("Total debit:", "${io.gaelium.wallet.util.GaelFormatter.formatGaelFull(plan.totalDebitSats)} GAEL")
+                ready.warning?.let { warning ->
+                    Text(
+                        text = warning,
+                        color = GaeliumRed,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
             }
         },
         confirmButton = {
@@ -234,6 +319,20 @@ private fun ConfirmSendDialog(
             TextButton(onClick = onDismiss) {
                 Text("Cancel", color = GaeliumGrey)
             }
+        },
+        containerColor = GaeliumBlack,
+    )
+}
+
+/** Build failure or fee above the limit: an explanation, and no Confirm. */
+@Composable
+private fun CannotSendDialog(message: String, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Cannot send", color = GaeliumWhite) },
+        text = { Text(message, color = GaeliumWhite) },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("OK", color = GaeliumAccent) }
         },
         containerColor = GaeliumBlack,
     )

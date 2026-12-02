@@ -12,7 +12,13 @@ class InactivityTimer(
 ) {
     private var job: Job? = null
 
+    /**
+     * Start (or restart) the countdown. A timer already running is
+     * cancelled first: there is never more than one pending timeout
+     * (in earlier versions, a second start() left the first one running).
+     */
     fun start() {
+        job?.cancel()
         job = scope.launch {
             delay(timeoutMs)
             onTimeout()

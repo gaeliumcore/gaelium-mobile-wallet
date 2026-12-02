@@ -69,7 +69,7 @@ class GaeliumKeyGeneratorTest {
 
     @Test
     fun `fromWif rejects a Bitcoin WIF on Gaelium network`() {
-        // Bitcoin WIF for the well-known 1A1zP1... address.
+        // Public test vector: Bitcoin mainnet WIF of private key 1 (no funds).
         // Valid checksum but wrong network prefix for Gaelium.
         val bitcoinWif = "KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn"
         assertThrows(IllegalArgumentException::class.java) {

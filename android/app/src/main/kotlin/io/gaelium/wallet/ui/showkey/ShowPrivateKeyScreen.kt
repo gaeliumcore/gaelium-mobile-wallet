@@ -69,6 +69,7 @@ fun ShowPrivateKeyScreen(
 ) {
     SecureScreen()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val accountLabel by viewModel.accountLabel.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     Column(
@@ -91,6 +92,18 @@ fun ShowPrivateKeyScreen(
                 containerColor = GaeliumBlack,
             ),
         )
+
+        // From two accounts on: whose key this is.
+        accountLabel?.let { name ->
+            Text(
+                text = name,
+                color = GaeliumAccent,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
+            )
+        }
 
         when (val s = state) {
             ShowPrivateKeyUiState.AuthRequired,

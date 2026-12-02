@@ -1,8 +1,6 @@
 package io.gaelium.wallet.electrum
 
-import java.io.BufferedReader
 import java.io.BufferedWriter
-import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -16,8 +14,8 @@ import java.net.Socket
  */
 class SocketClientTransport(existingSocket: Socket? = null) : ClientTransport {
     private var socket: Socket? = existingSocket
-    private var reader: BufferedReader? = existingSocket?.let {
-        BufferedReader(InputStreamReader(it.getInputStream(), Charsets.UTF_8))
+    private var reader: BoundedLineReader? = existingSocket?.let {
+        BoundedLineReader(it.getInputStream())
     }
     private var writer: BufferedWriter? = existingSocket?.let {
         BufferedWriter(OutputStreamWriter(it.getOutputStream(), Charsets.UTF_8))
@@ -27,7 +25,7 @@ class SocketClientTransport(existingSocket: Socket? = null) : ClientTransport {
         val s = Socket()
         s.connect(InetSocketAddress(host, port), connectTimeoutMs)
         socket = s
-        reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
+        reader = BoundedLineReader(s.getInputStream())
         writer = BufferedWriter(OutputStreamWriter(s.getOutputStream(), Charsets.UTF_8))
     }
 
@@ -38,7 +36,16 @@ class SocketClientTransport(existingSocket: Socket? = null) : ClientTransport {
         w.flush()
     }
 
-    override fun readLine(): String? = reader?.readLine()
+    /**
+     * Next line from the server. A line beyond [BoundedLineReader.MAX_LINE_BYTES]
+     * closes the connection and throws [ElectrumException.NetworkError].
+     */
+    override fun readLine(): String? = try {
+        reader?.readLine()
+    } catch (e: ElectrumException.NetworkError) {
+        close()
+        throw e
+    }
 
     override fun close() {
         try { socket?.close() } catch (_: Exception) {}

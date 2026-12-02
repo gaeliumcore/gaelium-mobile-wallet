@@ -42,15 +42,15 @@ data class ServerFingerprint(
  */
 object TrustedFingerprints {
 
-    /** electrum1.gaelium.io:50002 — node1 (93.127.137.30), cert generated 2026-07-18. */
+    /** electrum1.gaelium.io:50002, certificate generated 2026-07-18. */
     const val NODE1_FP =
         "03:64:82:95:67:45:CB:F4:60:78:96:25:F6:F9:31:1E:98:B9:0A:7F:5C:92:45:E1:34:3F:AC:8E:02:40:E7:30"
 
-    /** electrum2.gaelium.io:50002 — node2 (164.68.96.29), cert generated 2026-07-18. */
+    /** electrum2.gaelium.io:50002, certificate generated 2026-07-18. */
     const val NODE2_FP =
         "8D:0E:A2:11:9C:2F:BC:4E:3A:1D:B0:B3:65:FF:3E:E5:A8:41:7B:70:29:65:72:95:33:BB:91:52:1F:98:73:3E"
 
-    /** electrum3.gaelium.io:50002 — node3 (85.17.192.33), cert generated 2026-07-18. */
+    /** electrum3.gaelium.io:50002, certificate generated 2026-07-18. */
     const val NODE3_FP =
         "3E:CF:8F:D5:0E:DE:CE:E0:B0:F7:56:02:D0:96:19:95:AA:A6:5A:AC:D4:D1:22:9E:4D:41:A3:10:F1:91:98:9D"
 

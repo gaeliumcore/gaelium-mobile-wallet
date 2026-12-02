@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.gaelium.wallet.ui.common.PasswordTextField
+import io.gaelium.wallet.ui.common.PreviousWalletKeptDialog
 import io.gaelium.wallet.ui.common.SecureScreen
 import io.gaelium.wallet.ui.theme.GaeliumAccent
 import io.gaelium.wallet.ui.theme.GaeliumBlack
@@ -59,11 +60,19 @@ fun RestoreWalletScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    // Navigate to Home on Success (one-shot).
+    // On Success: if a stored wallet was replaced, first say that it is
+    // kept and where to bring it back; then navigate (one-shot).
+    var showPreviousKept by remember { mutableStateOf(false) }
     LaunchedEffect(state) {
         if (state is RestoreWalletUiState.Success) {
-            onRestoreSuccess()
+            if (viewModel.previousWalletKept) showPreviousKept = true else onRestoreSuccess()
         }
+    }
+    if (showPreviousKept) {
+        PreviousWalletKeptDialog(onDismiss = {
+            showPreviousKept = false
+            onRestoreSuccess()
+        })
     }
 
     val fileLauncher = rememberLauncherForActivityResult(
@@ -72,8 +81,9 @@ fun RestoreWalletScreen(
         if (uri != null) {
             val inputStream = context.contentResolver.openInputStream(uri)
             if (inputStream != null) {
-                val json = inputStream.use { it.bufferedReader().readText() }
-                viewModel.onFileSelected(json)
+                // Bounded read: a file above 1 MiB is not a backup.
+                val json = inputStream.use { io.gaelium.wallet.backup.WalletBackupService.readBackupText(it) }
+                if (json != null) viewModel.onFileSelected(json) else viewModel.onFileUnreadable()
             }
         }
     }

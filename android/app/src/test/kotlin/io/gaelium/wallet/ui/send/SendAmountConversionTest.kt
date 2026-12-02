@@ -47,8 +47,9 @@ class SendAmountConversionTest {
     }
 
     @Test
-    fun `comma decimal separator returns null`() {
-        assertNull(SendViewModel.gaelToSats("1,5"))
+    fun `comma decimal separator is read as the decimal separator too`() {
+        // Previously this returned null, and the field silently turned "1,5" into "15".
+        assertEquals(150_000_000L, SendViewModel.gaelToSats("1,5"))
     }
 
     @Test

@@ -7,12 +7,19 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
+// A release is signed only with the real key described by
+// app/keystore.properties. Without it the release build FAILS: there is no
+// fallback to the Android debug key.
+val releaseSigningKeys = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+val hasReleaseSigning: Boolean = keystorePropertiesFile.exists() &&
+    releaseSigningKeys.all { !keystoreProperties.getProperty(it).isNullOrBlank() } &&
+    file(keystoreProperties.getProperty("storeFile")).exists()
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
-    id("com.google.devtools.ksp")
 }
 
 android {
@@ -23,13 +30,13 @@ android {
         applicationId = "io.gaelium.wallet"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.0.0"
+        versionCode = 5
+        versionName = "1.1.0"
     }
 
     signingConfigs {
         create("release") {
-            if (keystorePropertiesFile.exists()) {
+            if (hasReleaseSigning) {
                 storeFile = file(keystoreProperties["storeFile"] as String)
                 storePassword = keystoreProperties["storePassword"] as String
                 keyAlias = keystoreProperties["keyAlias"] as String
@@ -40,19 +47,15 @@ android {
 
     buildTypes {
         debug {
-            buildConfigField("boolean", "USE_INSECURE_DEV_CONNECTION", "true")
-            buildConfigField("String", "DEV_HOST", "\"192.168.0.110\"")
-            buildConfigField("int", "DEV_PORT", "50001")
+            // Separate test app: installs next to the published wallet
+            // (io.gaelium.wallet) without touching it. Same network path as
+            // the release (pinned TLS to the three public servers).
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
         }
         release {
-            buildConfigField("boolean", "USE_INSECURE_DEV_CONNECTION", "false")
-            buildConfigField("String", "DEV_HOST", "\"\"")
-            buildConfigField("int", "DEV_PORT", "0")
-            signingConfig = if (keystorePropertiesFile.exists()) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            // Real key only; see verifyReleaseSigning below.
+            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else null
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -84,6 +87,11 @@ android {
         getByName("main") {
             java.srcDirs("src/main/kotlin")
         }
+    }
+
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 }
 
@@ -129,12 +137,47 @@ dependencies {
     // Splash Screen API (native boot splash with Gaelium icon)
     implementation("androidx.core:core-splashscreen:1.0.1")
 
-    // Room persistent database (transaction cache)
-    implementation("androidx.room:room-runtime:2.6.1")
-    implementation("androidx.room:room-ktx:2.6.1")
-    ksp("androidx.room:room-compiler:2.6.1")
+    // Biometric unlock: latest STABLE androidx.biometric (Apache 2.0).
+    // BiometricPrompt needs a FragmentActivity; fragment pinned so that the
+    // old fragment 1.2.5 declared by biometric 1.1.0 is not the one used.
+    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.fragment:fragment:1.8.5")
+
+    // Payment notifications: periodic check while the app is closed.
+    // Latest STABLE WorkManager (Apache 2.0), version pinned.
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
+
 
     // Unit tests (JVM only, no Android instrumentation needed)
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+}
+
+// Fail any release build early, with a clear message, when the real
+// signing key is not configured.
+val verifyReleaseSigning by tasks.registering {
+    doLast {
+        if (!hasReleaseSigning) {
+            throw GradleException(
+                "Release signing refused: app/keystore.properties is missing or incomplete " +
+                    "(storeFile, storePassword, keyAlias, keyPassword), or its storeFile does not exist. " +
+                    "A release is never signed with the Android debug key.",
+            )
+        }
+    }
+}
+tasks.configureEach {
+    if (name == "preReleaseBuild") dependsOn(verifyReleaseSigning)
+}
+
+// MergedManifestTest reads the merged debug manifest (the one packaged in
+// the APK). It is declared as an input of the unit tests, so a manifest change
+// always re-runs them instead of reusing an older result.
+tasks.withType<Test>().configureEach {
+    if (name == "testDebugUnitTest") {
+        dependsOn("processDebugMainManifest")
+        inputs.file(layout.buildDirectory.file("intermediates/merged_manifest/debug/processDebugMainManifest/AndroidManifest.xml"))
+            .withPropertyName("mergedDebugManifest")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+    }
 }

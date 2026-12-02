@@ -6,15 +6,14 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.random.Random
 
+/**
+ * Session-ordered pool. Formerly the primary was drawn at
+ * random on first launch and persisted forever; the tests of that
+ * behaviour were replaced by the ranking tests below. The failover tests
+ * are kept with the same expectations in list order.
+ */
 class ServerPoolTest {
-
-    /** In-memory persistence for JVM tests (no Android context needed). */
-    private class InMemoryPersistence(private var index: Int? = null) : ServerPoolPersistence {
-        override fun getPrimaryIndex(): Int? = index
-        override fun setPrimaryIndex(index: Int) { this.index = index }
-    }
 
     private val testServers = listOf(
         ServerFingerprint("host0", 50002, ByteArray(32) { 0 }),
@@ -23,82 +22,48 @@ class ServerPoolTest {
     )
 
     @Test
-    fun `first launch assigns random primary and persists`() {
-        val persistence = InMemoryPersistence()
-        // Random(42).nextInt(3) is deterministic
-        val pool = ServerPool(testServers, persistence, Random(42))
-
-        val expected = Random(42).nextInt(3)
-        assertEquals(expected, pool.primaryIndex)
-        assertEquals(expected, persistence.getPrimaryIndex())
-    }
-
-    @Test
-    fun `second launch reuses persisted primary`() {
-        val persistence = InMemoryPersistence(index = 1)
-        val pool = ServerPool(testServers, persistence, Random(99))
-
-        assertEquals(1, pool.primaryIndex)
-        // Persistence unchanged (still 1, not overwritten)
-        assertEquals(1, persistence.getPrimaryIndex())
+    fun `without a ranking the order is the list order, the same at every launch`() {
+        repeat(5) {
+            val pool = ServerPool(testServers)
+            assertEquals(0, pool.primaryIndex)
+            assertEquals(testServers, pool.sessionOrder())
+        }
     }
 
     @Test
     fun `currentServer returns primaryServer by default`() {
-        val persistence = InMemoryPersistence(index = 1)
-        val pool = ServerPool(testServers, persistence)
-
-        assertEquals(testServers[1], pool.currentServer())
+        val pool = ServerPool(testServers)
         assertEquals(pool.primaryServer, pool.currentServer())
     }
 
     @Test
     fun `markFailure moves to next server`() {
-        val persistence = InMemoryPersistence(index = 1)
-        val pool = ServerPool(testServers, persistence)
-
-        val next = pool.markFailure()
-        assertEquals(testServers[2], next)
-        assertEquals(2, pool.currentIndex)
+        val pool = ServerPool(testServers)
+        assertEquals(testServers[1], pool.markFailure())
+        assertEquals(1, pool.currentIndex)
     }
 
     @Test
     fun `markFailure wraps around`() {
-        val persistence = InMemoryPersistence(index = 2)
-        val pool = ServerPool(testServers, persistence)
-
-        val next = pool.markFailure()
-        assertEquals(testServers[0], next)
-        assertEquals(0, pool.currentIndex)
+        val pool = ServerPool(testServers)
+        pool.applyRanking(listOf(2))
+        assertEquals(testServers[0], pool.markFailure()) // 2 -> 0 (then 1)
     }
 
     @Test
     fun `markFailure returns null when all servers exhausted`() {
-        val persistence = InMemoryPersistence(index = 1)
-        val pool = ServerPool(testServers, persistence)
-
-        // 1st failure: 1 → 2
-        val second = pool.markFailure()
-        assertEquals(testServers[2], second)
-
-        // 2nd failure: 2 → 0
-        val third = pool.markFailure()
-        assertEquals(testServers[0], third)
-
-        // 3rd failure: all 3 tried → exhausted
-        val exhausted = pool.markFailure()
-        assertNull(exhausted)
+        val pool = ServerPool(testServers)
+        assertEquals(testServers[1], pool.markFailure())
+        assertEquals(testServers[2], pool.markFailure())
+        assertNull(pool.markFailure())
     }
 
     @Test
     fun `resetToPrimary restores primary after failover`() {
-        val persistence = InMemoryPersistence(index = 0)
-        val pool = ServerPool(testServers, persistence)
-
-        pool.markFailure() // 0 → 1
-        pool.markFailure() // 1 → 2
+        val pool = ServerPool(testServers)
+        pool.markFailure()
+        pool.markFailure()
         assertTrue(pool.failoverActive)
-
         pool.resetToPrimary()
         assertEquals(0, pool.currentIndex)
         assertFalse(pool.failoverActive)
@@ -106,46 +71,57 @@ class ServerPoolTest {
     }
 
     @Test
-    fun `failoverActive is false initially`() {
-        val persistence = InMemoryPersistence(index = 0)
-        val pool = ServerPool(testServers, persistence)
+    fun `failoverActive is false initially and true after markFailure`() {
+        val pool = ServerPool(testServers)
         assertFalse(pool.failoverActive)
-    }
-
-    @Test
-    fun `failoverActive is true after markFailure`() {
-        val persistence = InMemoryPersistence(index = 0)
-        val pool = ServerPool(testServers, persistence)
-
         pool.markFailure()
         assertTrue(pool.failoverActive)
     }
 
     @Test
     fun `resetToPrimary allows new failover cycle`() {
-        val persistence = InMemoryPersistence(index = 0)
-        val pool = ServerPool(testServers, persistence)
-
-        // Exhaust all servers
-        pool.markFailure() // 0 → 1
-        pool.markFailure() // 1 → 2
-        assertNull(pool.markFailure()) // exhausted
-
-        // Reset and try again
+        val pool = ServerPool(testServers)
+        pool.markFailure()
+        pool.markFailure()
+        assertNull(pool.markFailure())
         pool.resetToPrimary()
         assertEquals(0, pool.currentIndex)
+        assertEquals(testServers[1], pool.markFailure())
+    }
 
-        val next = pool.markFailure()
-        assertEquals(testServers[1], next)
+    // ---- ranking ----
+
+    @Test
+    fun `the fastest becomes primary and the backups follow the speed order`() {
+        val pool = ServerPool(testServers)
+        pool.applyRanking(listOf(2, 0, 1))
+        assertEquals(2, pool.primaryIndex)
+        assertEquals(testServers[2], pool.currentServer())
+        assertEquals(testServers[0], pool.markFailure())
+        assertEquals(testServers[1], pool.markFailure())
+        assertNull(pool.markFailure())
     }
 
     @Test
-    fun `persisted index out of range triggers new random assign`() {
-        val persistence = InMemoryPersistence(index = 99)
-        val pool = ServerPool(testServers, persistence, Random(7))
+    fun `silent servers come last, in list order`() {
+        val pool = ServerPool(testServers)
+        pool.applyRanking(listOf(1))
+        assertEquals(listOf(testServers[1], testServers[0], testServers[2]), pool.sessionOrder())
+    }
 
-        val expected = Random(7).nextInt(3)
-        assertEquals(expected, pool.primaryIndex)
-        assertEquals(expected, persistence.getPrimaryIndex())
+    @Test
+    fun `an empty ranking (no server answered) changes nothing`() {
+        val pool = ServerPool(testServers)
+        pool.markFailure()
+        pool.applyRanking(emptyList())
+        assertEquals(testServers, pool.sessionOrder())
+        assertEquals(1, pool.currentIndex) // failover state untouched
+    }
+
+    @Test
+    fun `invalid or repeated indices in a ranking are ignored`() {
+        val pool = ServerPool(testServers)
+        pool.applyRanking(listOf(7, 1, 1, -1))
+        assertEquals(listOf(testServers[1], testServers[0], testServers[2]), pool.sessionOrder())
     }
 }

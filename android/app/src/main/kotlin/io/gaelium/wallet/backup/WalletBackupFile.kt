@@ -24,6 +24,20 @@ data class WalletBackupFile(
 
     companion object {
         const val FORMAT_MAGIC = "GAELIUM-WALLET-BACKUP"
+        /**
+         * One account: the v1.0.0 format, unchanged, readable by v1.0.0 and
+         * by the current iOS wallet.
+         */
         const val CURRENT_FORMAT_VERSION = 1
+
+        /**
+         * Two accounts or more. Only a change of THIS envelope makes
+         * v1.0.0 (and the current iOS wallet) refuse the file at selection,
+         * before writing anything; inside a version 1 envelope, v1.0.0 would
+         * import one account and silently ignore the others.
+         */
+        const val MULTI_ACCOUNT_FORMAT_VERSION = 2
+
+        val SUPPORTED_FORMAT_VERSIONS = setOf(CURRENT_FORMAT_VERSION, MULTI_ACCOUNT_FORMAT_VERSION)
     }
 }

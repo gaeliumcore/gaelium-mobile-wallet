@@ -31,11 +31,18 @@ import io.gaelium.wallet.ui.history.HistoryScreen
 import io.gaelium.wallet.ui.scanqr.ScanQrScreen
 import io.gaelium.wallet.ui.settings.SettingsScreen
 import io.gaelium.wallet.ui.showkey.ShowPrivateKeyScreen
+import io.gaelium.wallet.ui.showkey.ShowPrivateKeyViewModel
 import io.gaelium.wallet.ui.txdetail.TxDetailScreen
 import io.gaelium.wallet.ui.txdetail.TxDetailViewModel
 import io.gaelium.wallet.ui.unlock.UnlockScreen
+import io.gaelium.wallet.ui.replace.ReplaceTarget
+import io.gaelium.wallet.ui.replace.ReplaceWalletScreen
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
+import io.gaelium.wallet.ui.accounts.AccountsScreen
+import io.gaelium.wallet.ui.accounts.AddAccountMode
+import io.gaelium.wallet.ui.accounts.AddAccountScreen
+import io.gaelium.wallet.ui.accounts.AddAccountViewModel
 
 /** All named destinations of the app. */
 object Destinations {
@@ -53,6 +60,24 @@ object Destinations {
     const val SCAN_QR = "scanqr"
     const val HISTORY = "history"
     const val TX_DETAIL = "tx_detail/{txid}"
+
+    /** Replacement screen, shown before create / import / restore when a wallet exists. */
+    const val REPLACE = "replace/{target}"
+    fun replace(target: ReplaceTarget) = "replace/${target.routeName}"
+
+    /** Unlock, then open Settings (used by "Export backup first"). */
+    const val UNLOCK_THEN_SETTINGS = "unlock_then_settings"
+
+    /** Settings > Accounts. */
+    const val ACCOUNTS = "accounts"
+
+    /** Add an account to the open wallet. Never a replacement. */
+    const val ADD_ACCOUNT = "add_account/{mode}"
+    fun addAccount(mode: AddAccountMode) = "add_account/${mode.routeName}"
+
+    /** The private key of ONE account, named by its index (delete warning). */
+    const val SHOW_ACCOUNT_KEY = "show_account_key/{account}"
+    fun showAccountKey(index: Int) = "show_account_key/$index"
 }
 
 /**
@@ -62,9 +87,37 @@ object Destinations {
  * Unlock (wallet exists on disk). Home/Receive/Send are reachable once
  * the wallet is unlocked (wired in blocs 11.2-11.4).
  */
+/**
+ * From the unlock screen, "Restore from backup" (damaged file) and "Forgot
+ * your password? Restore from backup" go to the existing restore
+ * path: first "Replace the current wallet?", then the restore screen.
+ */
+internal val UNLOCK_RESTORE_ROUTE: String = Destinations.replace(ReplaceTarget.RESTORE)
+
+/** Where the replace screen leads once the replacement is authorized. */
+internal fun routeAfterReplace(target: ReplaceTarget): String = when (target) {
+    ReplaceTarget.CREATE -> Destinations.CREATE
+    ReplaceTarget.IMPORT -> Destinations.IMPORT
+    ReplaceTarget.RESTORE -> Destinations.RESTORE
+}
+
 @Composable
 fun WalletNavGraph() {
     val navController = rememberNavController()
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as GaeliumApplication
+
+    // Any lock (automatic after inactivity, Settings, previous-wallet
+    // restore) leads back to the unlock screen from every open-wallet screen.
+    LaunchedEffect(Unit) {
+        app.walletStateHolder.state.collect { walletState ->
+            val target = lockRedirectTarget(navController.currentDestination?.route, walletState)
+            if (target != null) {
+                navController.navigate(target) {
+                    popUpTo(0) { inclusive = true }
+                }
+            }
+        }
+    }
 
     NavHost(
         navController = navController,
@@ -95,12 +148,16 @@ fun WalletNavGraph() {
         }
 
         composable(Destinations.SPLASH) {
-            val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as GaeliumApplication
             val hasPersisted = remember { app.walletStateHolder.hasPersisted() }
+            // With a wallet on the phone, every action that would replace it
+            // goes through the replacement screen first (splashActionRoute).
+            fun go(target: ReplaceTarget) {
+                navController.navigate(splashActionRoute(hasPersisted, target))
+            }
             SplashScreen(
-                onCreateWallet = { navController.navigate(Destinations.CREATE) },
-                onImportWallet = { navController.navigate(Destinations.IMPORT) },
-                onRestoreFromBackup = { navController.navigate(Destinations.RESTORE) },
+                onCreateWallet = { go(ReplaceTarget.CREATE) },
+                onImportWallet = { go(ReplaceTarget.IMPORT) },
+                onRestoreFromBackup = { go(ReplaceTarget.RESTORE) },
                 onOpenWallet = if (hasPersisted) {
                     {
                         navController.navigate(Destinations.UNLOCK) {
@@ -157,6 +214,43 @@ fun WalletNavGraph() {
                         popUpTo(0) { inclusive = true }
                     }
                 },
+                onRestoreFromBackup = {
+                    navController.navigate(UNLOCK_RESTORE_ROUTE)
+                },
+            )
+        }
+
+        composable(Destinations.UNLOCK_THEN_SETTINGS) {
+            UnlockScreen(
+                onUnlockSuccess = {
+                    navController.navigate(Destinations.HOME) {
+                        popUpTo(0) { inclusive = true }
+                    }
+                    navController.navigate(Destinations.SETTINGS)
+                },
+                onBackToStart = { navController.popBackStack() },
+                onRestoreFromBackup = {
+                    navController.navigate(UNLOCK_RESTORE_ROUTE)
+                },
+            )
+        }
+
+        composable(
+            route = Destinations.REPLACE,
+            arguments = listOf(navArgument("target") { type = NavType.StringType }),
+        ) { backStackEntry ->
+            val target = ReplaceTarget.fromRouteName(backStackEntry.arguments?.getString("target"))
+                ?: return@composable
+            val next = routeAfterReplace(target)
+            ReplaceWalletScreen(
+                target = target,
+                onAuthorized = {
+                    navController.navigate(next) {
+                        popUpTo(Destinations.REPLACE) { inclusive = true }
+                    }
+                },
+                onExportBackupFirst = { navController.navigate(Destinations.UNLOCK_THEN_SETTINGS) },
+                onCancel = { navController.popBackStack() },
             )
         }
 
@@ -190,6 +284,43 @@ fun WalletNavGraph() {
                     }
                 },
                 onShowPrivateKey = { navController.navigate(Destinations.SHOW_KEY) },
+                onAccounts = { navController.navigate(Destinations.ACCOUNTS) },
+            )
+        }
+
+        // Accounts. No route from here leads to REPLACE, CREATE,
+        // IMPORT or RESTORE: an account is only ever ADDED.
+        composable(Destinations.ACCOUNTS) {
+            AccountsScreen(
+                onBack = { navController.popBackStack() },
+                onAddAccount = { mode -> navController.navigate(Destinations.addAccount(mode)) },
+                onShowAccountKey = { index -> navController.navigate(Destinations.showAccountKey(index)) },
+            )
+        }
+
+        composable(
+            route = Destinations.SHOW_ACCOUNT_KEY,
+            arguments = listOf(navArgument("account") { type = NavType.IntType }),
+        ) { backStackEntry ->
+            val account = backStackEntry.arguments?.getInt("account") ?: return@composable
+            ShowPrivateKeyScreen(
+                onBack = { navController.popBackStack() },
+                viewModel = viewModel(factory = ShowPrivateKeyViewModel.factory(account)),
+            )
+        }
+
+        composable(
+            route = Destinations.ADD_ACCOUNT,
+            arguments = listOf(navArgument("mode") { type = NavType.StringType }),
+        ) { backStackEntry ->
+            val mode = AddAccountMode.fromRouteName(backStackEntry.arguments?.getString("mode"))
+                ?: return@composable
+            val vm: AddAccountViewModel = viewModel(factory = AddAccountViewModel.factory(mode))
+            AddAccountScreen(
+                viewModel = vm,
+                onAdded = { navController.popBackStack() },
+                onBack = { navController.popBackStack() },
+                navController = navController,
             )
         }
 

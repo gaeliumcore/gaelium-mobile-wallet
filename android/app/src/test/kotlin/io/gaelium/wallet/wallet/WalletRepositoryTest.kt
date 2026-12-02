@@ -56,13 +56,19 @@ class WalletRepositoryTest {
     }
 
     @Test
-    fun `delete removes the wallet`() {
+    fun `the stored wallet only leaves through an explicit replacement that keeps it`() {
+        // Replaces the former `delete removes the wallet` test: delete() was
+        // removed on purpose, nothing in the repository deletes a wallet.
         val repo = WalletRepository(tmp.root)
-        val w = Wallet.createNew("mywallet")
-        repo.save(w, "pw".toCharArray())
+        val first = Wallet.createNew("first")
+        repo.save(first, "pw-first".toCharArray())
         assertTrue(repo.exists())
+        assertFalse(repo.hasPreviousWallet())
 
-        repo.delete()
-        assertFalse(repo.exists())
+        repo.replace(Wallet.createNew("second"), "pw-second".toCharArray())
+
+        assertTrue(repo.exists())
+        assertTrue(repo.hasPreviousWallet())
+        assertEquals("second", repo.load("pw-second".toCharArray()).name)
     }
 }

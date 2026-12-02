@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.gaelium.wallet.GaeliumApplication
 import io.gaelium.wallet.state.WalletStateHolder
+import io.gaelium.wallet.wallet.WalletException
 import io.gaelium.wallet.ui.common.MIN_PASSWORD_LENGTH
 import io.gaelium.wallet.ui.common.zeroAll
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +22,10 @@ class CreateWalletViewModel(
 
     private val _uiState = MutableStateFlow<CreateWalletUiState>(CreateWalletUiState.Idle)
     val uiState: StateFlow<CreateWalletUiState> = _uiState.asStateFlow()
+
+    /** True after a success that replaced a stored wallet (kept as previous). */
+    var previousWalletKept: Boolean = false
+        private set
 
     fun create(name: String, password: CharArray, confirm: CharArray) {
         // Defensive validation (screen also validates, but VM does not trust input).
@@ -44,8 +49,14 @@ class CreateWalletViewModel(
 
         viewModelScope.launch {
             try {
+                val replacing = walletStateHolder.hasPersisted()
+                // Replaces a stored wallet only if the replacement screen
+                // issued an authorization; otherwise AlreadyExists.
                 walletStateHolder.createNew(name.trim(), password)
+                previousWalletKept = replacing
                 _uiState.value = CreateWalletUiState.Success
+            } catch (_: WalletException.AlreadyExists) {
+                _uiState.value = CreateWalletUiState.Error(NOT_CONFIRMED_MESSAGE)
             } catch (_: Exception) {
                 _uiState.value = CreateWalletUiState.Error("Failed to create wallet")
             } finally {
@@ -54,7 +65,14 @@ class CreateWalletViewModel(
         }
     }
 
+    override fun onCleared() {
+        super.onCleared()
+        walletStateHolder.clearReplacementAuthorization()
+    }
+
     companion object {
+        internal const val NOT_CONFIRMED_MESSAGE =
+            "Replacing the current wallet was not confirmed. Go back and confirm first."
 
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {

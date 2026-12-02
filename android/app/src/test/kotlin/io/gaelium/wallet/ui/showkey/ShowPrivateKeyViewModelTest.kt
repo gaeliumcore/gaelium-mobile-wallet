@@ -2,9 +2,12 @@ package io.gaelium.wallet.ui.showkey
 
 import io.gaelium.wallet.state.WalletState
 import io.gaelium.wallet.state.WalletStateHolder
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -103,5 +106,39 @@ class ShowPrivateKeyViewModelTest {
 
         val state = vm.uiState.value
         assertTrue("Should be AuthError", state is ShowPrivateKeyUiState.AuthError)
+    }
+
+    @Test
+    fun `revealed key is hidden as soon as the wallet is locked`() {
+        val vm = ShowPrivateKeyViewModel(holder, fakeEncoder)
+        vm.verifyAndReveal(testPassword.toCharArray())
+        assertTrue("Should be Revealed", vm.uiState.value is ShowPrivateKeyUiState.Revealed)
+
+        holder.lock()
+
+        assertEquals(ShowPrivateKeyUiState.AuthRequired, vm.uiState.value)
+    }
+
+    @Test
+    fun `password check finishing after lock never reveals the key`() {
+        // Separate holder whose CPU work (PBKDF2) runs only when the test
+        // advances its scheduler, so the lock happens deterministically
+        // while the password is being verified.
+        val cpu = StandardTestDispatcher(testDispatcher.scheduler)
+        val slowHolder = WalletStateHolder(tmp.newFolder(), cpu)
+        CoroutineScope(testDispatcher).launch {
+            slowHolder.createNew("late-wallet", testPassword.toCharArray())
+        }
+        cpu.scheduler.advanceUntilIdle()
+        assertTrue(slowHolder.state.value is WalletState.Unlocked)
+
+        val vm = ShowPrivateKeyViewModel(slowHolder, fakeEncoder)
+        vm.verifyAndReveal(testPassword.toCharArray())
+        assertEquals(ShowPrivateKeyUiState.Verifying, vm.uiState.value)
+
+        slowHolder.lock()
+        cpu.scheduler.advanceUntilIdle()
+
+        assertEquals(ShowPrivateKeyUiState.AuthRequired, vm.uiState.value)
     }
 }

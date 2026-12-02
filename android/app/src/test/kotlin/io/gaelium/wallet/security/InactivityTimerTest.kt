@@ -59,4 +59,24 @@ class InactivityTimerTest {
         val timer = InactivityTimer(this, 5000L) { }
         timer.cancel()
     }
+
+    /** A second start() cancels the first timer. */
+    @Test
+    fun `a second start cancels the first timer`() = runTest {
+        var fired = 0
+        val timer = InactivityTimer(this, 5000L) { fired++ }
+
+        timer.start()
+        advanceTimeBy(3000L)
+        timer.start() // must replace the first countdown, not add a second one
+        advanceTimeBy(2500L)
+        runCurrent()
+        assertEquals("the first timer (due at 5000) must have been cancelled", 0, fired)
+        advanceTimeBy(2500L)
+        runCurrent()
+        assertEquals("only the second timer fires, once", 1, fired)
+        advanceTimeBy(20_000L)
+        runCurrent()
+        assertEquals(1, fired)
+    }
 }

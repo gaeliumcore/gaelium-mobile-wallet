@@ -26,6 +26,10 @@ class RestoreWalletViewModel(
 
     private var parsedBackup: WalletBackupFile? = null
 
+    /** True after a success that replaced a stored wallet (kept as previous). */
+    var previousWalletKept: Boolean = false
+        private set
+
     fun onFileSelected(json: String) {
         try {
             val backup = backupService.parseBackup(json)
@@ -37,6 +41,12 @@ class RestoreWalletViewModel(
         } catch (_: Exception) {
             _uiState.value = RestoreWalletUiState.Error("Invalid backup file")
         }
+    }
+
+    /** The picked file cannot be a backup (too large to read). */
+    fun onFileUnreadable() {
+        parsedBackup = null
+        _uiState.value = RestoreWalletUiState.Error("Invalid backup file")
     }
 
     fun restore(password: CharArray) {
@@ -51,17 +61,34 @@ class RestoreWalletViewModel(
 
         viewModelScope.launch {
             try {
+                val replacing = walletStateHolder.hasPersisted()
+                // Replaces a stored wallet only if the replacement screen
+                // issued an authorization; otherwise AlreadyExists.
                 walletStateHolder.restoreFromBackup(backup, password)
+                previousWalletKept = replacing
                 _uiState.value = RestoreWalletUiState.Success
             } catch (_: WalletException.DecryptionFailed) {
                 _uiState.value = RestoreWalletUiState.Error("Wrong password")
+            } catch (_: WalletException.AlreadyExists) {
+                _uiState.value = RestoreWalletUiState.Error(NOT_CONFIRMED_MESSAGE)
+            } catch (_: WalletException.Corrupted) {
+                _uiState.value = RestoreWalletUiState.Error(CORRUPTED_BACKUP_MESSAGE)
             } catch (_: Exception) {
                 _uiState.value = RestoreWalletUiState.Error("Failed to restore backup")
             }
         }
     }
 
+    override fun onCleared() {
+        super.onCleared()
+        walletStateHolder.clearReplacementAuthorization()
+    }
+
     companion object {
+        internal const val NOT_CONFIRMED_MESSAGE =
+            "Replacing the current wallet was not confirmed. Go back and confirm first."
+        internal const val CORRUPTED_BACKUP_MESSAGE =
+            "This backup file is damaged and cannot be restored."
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[APPLICATION_KEY] as GaeliumApplication

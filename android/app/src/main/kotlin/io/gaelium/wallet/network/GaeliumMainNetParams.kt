@@ -14,7 +14,7 @@ import org.bitcoinj.utils.MonetaryFormat
  * Network parameters for the Gaelium (GAEL) MainNet.
  *
  * All values extracted from the Gaelium daemon source code
- * (src/chainparams.cpp on N1), and cross-checked against the live mainnet.
+ * (src/chainparams.cpp), and cross-checked against the live mainnet.
  *
  * References:
  *  - Magic bytes 0x47 0x41 0x45 0x4C ("GAEL") : chainparams.cpp L177-180

@@ -46,6 +46,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import io.gaelium.wallet.ui.common.MIN_PASSWORD_LENGTH
 import io.gaelium.wallet.ui.common.PasswordTextField
+import io.gaelium.wallet.ui.common.PreviousWalletKeptDialog
 import io.gaelium.wallet.ui.common.SecureScreen
 import io.gaelium.wallet.ui.navigation.Destinations
 import io.gaelium.wallet.ui.scanqr.ScanQrResultKey
@@ -72,10 +73,19 @@ fun ImportWalletScreen(
     SecureScreen()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
+    // On Success: if a stored wallet was replaced, first say that it is
+    // kept and where to bring it back; then navigate (one-shot).
+    var showPreviousKept by remember { mutableStateOf(false) }
     LaunchedEffect(state) {
         if (state is ImportWalletUiState.Success) {
-            onImportSuccess()
+            if (viewModel.previousWalletKept) showPreviousKept = true else onImportSuccess()
         }
+    }
+    if (showPreviousKept) {
+        PreviousWalletKeptDialog(onDismiss = {
+            showPreviousKept = false
+            onImportSuccess()
+        })
     }
 
     var name by remember { mutableStateOf("") }

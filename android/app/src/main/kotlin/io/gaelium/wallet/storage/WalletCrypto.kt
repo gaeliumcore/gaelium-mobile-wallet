@@ -28,6 +28,20 @@ object WalletCrypto {
     private const val GCM_TAG_LENGTH_BITS = 128
     private const val PBKDF2_ITERATIONS = 600_000
 
+    /**
+     * Bounds for the iteration count READ FROM A FILE, the same as iOS
+     * (EncryptedWalletFile.minKdfIterations / maxKdfIterations). The value
+     * is not authenticated before the derivation runs: unbounded, a hostile
+     * file could make PBKDF2 run for hours (frozen app), and zero or a
+     * negative value is not a valid count. Checked BEFORE any decoding or
+     * derivation.
+     */
+    const val MIN_KDF_ITERATIONS = 1
+    const val MAX_KDF_ITERATIONS = 10_000_000
+
+    /** Number of key derivations run so far (test proof that a refusal derives nothing). */
+    internal val keyDerivations = java.util.concurrent.atomic.AtomicLong()
+
     private val random = SecureRandom()
 
     private val json = Json {
@@ -52,13 +66,18 @@ object WalletCrypto {
         val plaintextBytes = json.encodeToString(WalletPlaintext.serializer(), plaintext)
             .toByteArray(Charsets.UTF_8)
 
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(
-            Cipher.ENCRYPT_MODE,
-            SecretKeySpec(key, "AES"),
-            GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv),
-        )
-        val ciphertextBytes = cipher.doFinal(plaintextBytes)
+        val ciphertextBytes = try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                Cipher.ENCRYPT_MODE,
+                SecretKeySpec(key, "AES"),
+                GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv),
+            )
+            cipher.doFinal(plaintextBytes)
+        } finally {
+            wipe(key, WIPED_AES_KEY)
+            wipe(plaintextBytes, WIPED_PLAINTEXT)
+        }
 
         return EncryptedWalletFile(
             salt = Base64.getEncoder().encodeToString(salt),
@@ -93,6 +112,9 @@ object WalletCrypto {
                 "Unsupported KDF: ${file.kdf}",
             )
         }
+        if (file.kdfIterations !in MIN_KDF_ITERATIONS..MAX_KDF_ITERATIONS) {
+            throw WalletCryptoException.InvalidKdfIterations(file.kdfIterations)
+        }
 
         val salt = Base64.getDecoder().decode(file.salt)
         val iv = Base64.getDecoder().decode(file.iv)
@@ -100,13 +122,13 @@ object WalletCrypto {
 
         val key = deriveKey(password, salt, file.kdfIterations)
 
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(
-            Cipher.DECRYPT_MODE,
-            SecretKeySpec(key, "AES"),
-            GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv),
-        )
         val plaintextBytes = try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                SecretKeySpec(key, "AES"),
+                GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv),
+            )
             cipher.doFinal(ciphertext)
         } catch (e: javax.crypto.AEADBadTagException) {
             throw WalletCryptoException.WrongPassword(
@@ -116,11 +138,38 @@ object WalletCrypto {
             throw WalletCryptoException.WrongPassword(
                 "Decryption failed: wrong password or corrupted wallet (${e.javaClass.simpleName})",
             )
+        } finally {
+            wipe(key, WIPED_AES_KEY)
         }
 
-        val plaintextJson = String(plaintextBytes, Charsets.UTF_8)
-        val plaintext = json.decodeFromString(WalletPlaintext.serializer(), plaintextJson)
-        return plaintext.keys
+        return try {
+            val plaintextJson = String(plaintextBytes, Charsets.UTF_8)
+            json.decodeFromString(WalletPlaintext.serializer(), plaintextJson).keys
+        } finally {
+            wipe(plaintextBytes, WIPED_PLAINTEXT)
+        }
+    }
+
+    internal const val WIPED_AES_KEY = "aes-key"
+    internal const val WIPED_PLAINTEXT = "plaintext"
+
+    /**
+     * Test seam: receives every array right AFTER it was zeroed (label,
+     * array). Never set by the application.
+     */
+    @Volatile
+    internal var wipeObserver: ((String, ByteArray) -> Unit)? = null
+
+    /**
+     * Zero a secret array as soon as it is no longer needed. What this
+     * cannot reach (documented limits): the copy inside SecretKeySpec and
+     * inside the provider's SecretKey (destroy() is not supported by the
+     * JDK/Android implementations), and the Strings built from the
+     * plaintext (immutable).
+     */
+    private fun wipe(bytes: ByteArray, label: String) {
+        bytes.fill(0)
+        wipeObserver?.invoke(label, bytes)
     }
 
     /**
@@ -140,6 +189,7 @@ object WalletCrypto {
         salt: ByteArray,
         iterations: Int = PBKDF2_ITERATIONS,
     ): ByteArray {
+        keyDerivations.incrementAndGet()
         val spec = PBEKeySpec(password, salt, iterations, KEY_LENGTH_BITS)
         return try {
             SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
@@ -153,4 +203,8 @@ object WalletCrypto {
 sealed class WalletCryptoException(message: String) : Exception(message) {
     class WrongPassword(message: String) : WalletCryptoException(message)
     class UnsupportedFormat(message: String) : WalletCryptoException(message)
+
+    /** kdfIterations read from the file is outside the accepted bounds. */
+    class InvalidKdfIterations(iterations: Int) :
+        WalletCryptoException("kdfIterations $iterations outside ${WalletCrypto.MIN_KDF_ITERATIONS}..${WalletCrypto.MAX_KDF_ITERATIONS}")
 }

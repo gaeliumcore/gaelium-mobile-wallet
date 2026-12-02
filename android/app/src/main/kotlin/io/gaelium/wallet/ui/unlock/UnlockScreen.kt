@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,6 +37,7 @@ import io.gaelium.wallet.ui.common.SecureScreen
 import io.gaelium.wallet.ui.theme.GaeliumAccent
 import io.gaelium.wallet.ui.theme.GaeliumBlack
 import io.gaelium.wallet.ui.theme.GaeliumGrey
+import io.gaelium.wallet.ui.theme.GaeliumRed
 import io.gaelium.wallet.ui.theme.GaeliumWhite
 
 /**
@@ -51,6 +53,7 @@ import io.gaelium.wallet.ui.theme.GaeliumWhite
 fun UnlockScreen(
     onUnlockSuccess: () -> Unit,
     onBackToStart: () -> Unit,
+    onRestoreFromBackup: () -> Unit = {},
     viewModel: UnlockViewModel = viewModel(factory = UnlockViewModel.Factory),
 ) {
     SecureScreen()
@@ -65,6 +68,18 @@ fun UnlockScreen(
 
     var password by remember { mutableStateOf("") }
     val isLoading = state is UnlockUiState.Loading
+
+    // Biometric unlock: the prompt opens by itself when the option is on;
+    // a button reopens it; the password field always stays.
+    val activity = androidx.compose.ui.platform.LocalContext.current as? androidx.fragment.app.FragmentActivity
+    val authenticator = remember(activity) {
+        activity?.let { io.gaelium.wallet.security.biometric.AndroidBiometricAuthenticator(it) }
+    }
+    val biometricState = viewModel.biometricState?.collectAsStateWithLifecycle()?.value
+    val offerBiometrics = authenticator != null && biometricState?.enabled == true && biometricState.available
+    LaunchedEffect(authenticator) {
+        if (authenticator != null && viewModel.canUseBiometrics()) viewModel.unlockWithBiometrics(authenticator)
+    }
 
     Column(
         modifier = Modifier
@@ -103,6 +118,44 @@ fun UnlockScreen(
                 cursorColor = GaeliumAccent,
             ),
         )
+
+        // Under the password field, the existing restore path ("Replace the current wallet?").
+        androidx.compose.material3.TextButton(
+            onClick = onRestoreFromBackup,
+            enabled = !isLoading,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        ) {
+            Text(FORGOT_PASSWORD_LINK, color = GaeliumAccent, fontSize = 13.sp)
+        }
+
+        biometricState?.notice?.let { notice ->
+            Text(
+                text = notice,
+                color = GaeliumAccent,
+                fontSize = 13.sp,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            )
+        }
+
+        // Damaged file: not a password problem, point to a backup.
+        if (state is UnlockUiState.Corrupted) {
+            Text(
+                text = CORRUPTED_WALLET_MESSAGE,
+                color = GaeliumRed,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+            )
+            OutlinedButton(
+                onClick = onRestoreFromBackup,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = GaeliumWhite),
+            ) {
+                Text("Restore from backup", modifier = Modifier.padding(vertical = 8.dp))
+            }
+        }
 
         // Error message below the field.
         val error = state as? UnlockUiState.Error
@@ -147,6 +200,17 @@ fun UnlockScreen(
             }
         }
 
+        if (offerBiometrics && !isLoading && authenticator != null) {
+            OutlinedButton(
+                onClick = { viewModel.unlockWithBiometrics(authenticator) },
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = GaeliumAccent),
+            ) {
+                Text("Use biometrics", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 8.dp))
+            }
+        }
+
         Button(
             onClick = onBackToStart,
             enabled = !isLoading,
@@ -165,3 +229,9 @@ fun UnlockScreen(
         }
     }
 }
+
+internal const val FORGOT_PASSWORD_LINK = "Forgot your password? Restore from backup"
+
+internal const val CORRUPTED_WALLET_MESSAGE =
+    "This wallet file is damaged and cannot be opened. This is not a password problem. " +
+        "You can restore a backup instead."

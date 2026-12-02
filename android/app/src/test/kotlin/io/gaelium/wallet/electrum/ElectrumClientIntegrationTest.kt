@@ -1,8 +1,6 @@
 package io.gaelium.wallet.electrum
 
 import io.gaelium.wallet.network.pool.ServerPool
-import io.gaelium.wallet.network.pool.ServerPoolPersistence
-import io.gaelium.wallet.network.tls.ServerFingerprint
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonArray
@@ -12,31 +10,46 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Test
 
 /**
- * Integration test for [ElectrumClient] against a live ElectrumX Gaelium server.
+ * Integration test for [ElectrumClient] against the public ElectrumX
+ * Gaelium servers (electrum1/2/3.gaelium.io:50002), through the same
+ * pinned TLS path as the application ([AppNetwork]).
  *
- * Assumes an ElectrumX Gaelium instance is running and reachable at 192.168.0.110:50001.
- * This is the case on the N1 development host where a systemd user service
- * (electrumx-gaelium.service) provides the server.
+ * The read-only tests only query public data (server version, chain tip,
+ * balance and history of the public Treasury address). The broadcast test
+ * sends a deliberately invalid transaction (unknown input) that the server
+ * must reject; exclude it to stay strictly read-only.
  *
- * These tests are NOT hermetic. They will fail on any machine where ElectrumX
- * Gaelium is not up. That is intentional: the point is to validate the full
- * pipeline wallet -> ElectrumX -> gaeliumd end to end.
+ * These tests are NOT hermetic: the point is to validate the full pipeline
+ * wallet -> ElectrumX -> gaeliumd end to end.
+ *
+ * They are opt-in. They only run when the environment variable
+ * GAELIUM_ELECTRUM_IT is set to 1, for example:
+ *
+ *     GAELIUM_ELECTRUM_IT=1 ./gradlew testDebugUnitTest
+ *
+ * Without it, every test in this class is reported as skipped (JUnit
+ * assumption), not as failed, so a clean checkout builds and tests without
+ * any server.
  */
 class ElectrumClientIntegrationTest {
 
-    private class InMemoryPersistence(private var index: Int? = 0) : ServerPoolPersistence {
-        override fun getPrimaryIndex(): Int? = index
-        override fun setPrimaryIndex(index: Int) { this.index = index }
+    @Before
+    fun requireOptIn() {
+        assumeTrue(
+            "ElectrumX integration tests skipped: set GAELIUM_ELECTRUM_IT=1 to run them",
+            System.getenv("GAELIUM_ELECTRUM_IT") == "1",
+        )
     }
 
-    private val devServer = ServerFingerprint("192.168.0.110", 50001, ByteArray(32))
 
     private val client = ElectrumClient(
-        serverPool = ServerPool(listOf(devServer), InMemoryPersistence()),
-        connectionFactory = PlainConnectionFactory(host = "192.168.0.110", port = 50001),
+        serverPool = ServerPool(AppNetwork.servers),
+        connectionFactory = AppNetwork.connectionFactory(),
     )
 
     @Test

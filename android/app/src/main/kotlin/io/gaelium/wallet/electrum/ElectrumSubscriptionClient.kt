@@ -59,6 +59,11 @@ class ElectrumSubscriptionClient(
     // Test hook: if non-null, called instead of connectionFactory to
     // create a transport. The returned transport must be ready to use.
     private val transportFactory: ((ServerFingerprint) -> ClientTransport)? = null,
+    /**
+     * Where the blocking socket I/O runs. Always Dispatchers.IO in the
+     * application; unit tests pass their test dispatcher.
+     */
+    private val ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val nextId = AtomicLong(0)
@@ -123,7 +128,7 @@ class ElectrumSubscriptionClient(
 
         try {
             writeMutex.withLock {
-                withContext(Dispatchers.IO) {
+                withContext(ioDispatcher) {
                     transport?.writeLine(line)
                         ?: throw ElectrumException.NetworkError("Not connected")
                 }
@@ -158,7 +163,7 @@ class ElectrumSubscriptionClient(
         while (currentCoroutineContext().isActive) {
             val server = serverPool.currentServer()
             try {
-                val t = withContext(Dispatchers.IO) {
+                val t = withContext(ioDispatcher) {
                     transportFactory?.invoke(server) ?: run {
                         val socket = connectionFactory.connect(server)
                         SocketClientTransport(socket)
@@ -171,7 +176,7 @@ class ElectrumSubscriptionClient(
 
                 coroutineScope {
                     // Read loop in a child coroutine on IO
-                    launch(Dispatchers.IO) {
+                    launch(ioDispatcher) {
                         try {
                             while (isActive) {
                                 val line = transport?.readLine() ?: break

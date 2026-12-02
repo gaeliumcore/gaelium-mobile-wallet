@@ -28,13 +28,19 @@ class ReceiveViewModel(
     private val _uiState = MutableStateFlow<ReceiveUiState>(ReceiveUiState.Loading)
     val uiState: StateFlow<ReceiveUiState> = _uiState.asStateFlow()
 
+    /** The name of the account shown, from two accounts on; null otherwise. */
+    private val _accountLabel = MutableStateFlow<String?>(null)
+    val accountLabel: StateFlow<String?> = _accountLabel.asStateFlow()
+
     init {
         viewModelScope.launch {
             walletStateHolder.state.collect { walletState ->
+                _accountLabel.value = (walletState as? WalletState.Unlocked)
+                    ?.let { io.gaelium.wallet.ui.accounts.accountLabelFor(it.wallet, it.activeAccount) }
                 _uiState.value = when (walletState) {
                     is WalletState.Locked -> ReceiveUiState.WalletLocked
                     is WalletState.Unlocked -> {
-                        val address = walletState.wallet.defaultReceiveAddress
+                        val address = walletState.activeAddress
                         ReceiveUiState.Ready(
                             address = address,
                             qrBitmap = QrGenerator.encodeToBitmap(address),

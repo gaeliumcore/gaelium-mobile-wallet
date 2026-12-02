@@ -52,6 +52,7 @@ fun ReceiveScreen(
     viewModel: ReceiveViewModel = viewModel(factory = ReceiveViewModel.Factory),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val accountLabel by viewModel.accountLabel.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     Column(
@@ -69,8 +70,19 @@ fun ReceiveScreen(
             color = GaeliumWhite,
             fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(top = 16.dp, bottom = 24.dp),
+            modifier = Modifier.padding(top = 16.dp, bottom = if (accountLabel == null) 24.dp else 4.dp),
         )
+        // From two accounts on: which account receives.
+        accountLabel?.let { name ->
+            Text(
+                text = name,
+                color = GaeliumAccent,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(bottom = 20.dp),
+            )
+        }
 
         when (val s = state) {
             ReceiveUiState.WalletLocked -> {
@@ -196,10 +208,18 @@ private fun shareQrImage(context: Context, bitmap: Bitmap) {
         file,
     )
 
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "image/png"
-        putExtra(Intent.EXTRA_STREAM, uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    context.startActivity(Intent.createChooser(intent, "Share QR code"))
+    val intent = Intent(Intent.ACTION_SEND)
+    io.gaelium.wallet.ui.receive.QrShare.fill(
+        object : io.gaelium.wallet.ui.receive.ShareIntentWriter<android.net.Uri> {
+            override fun setType(mimeType: String) { intent.type = mimeType }
+            override fun putStream(uri: android.net.Uri) { intent.putExtra(Intent.EXTRA_STREAM, uri) }
+            // ClipData: what the share sheet uses for its preview (was absent).
+            override fun setClipData(label: String, uri: android.net.Uri) {
+                intent.clipData = ClipData.newUri(context.contentResolver, label, uri)
+            }
+            override fun grantReadPermission() { intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        },
+        uri,
+    )
+    context.startActivity(Intent.createChooser(intent, io.gaelium.wallet.ui.receive.QrShare.CHOOSER_TITLE))
 }

@@ -20,5 +20,13 @@ sealed interface WalletState {
         val wallet: Wallet,
         /** Logical name used to identify the wallet (e.g. "default", "legacy-dev"). */
         val logicalName: String,
-    ) : WalletState
+        /**
+         * Index of the ACTIVE account: balance, history, Receive, Send
+         * and the key shown all follow it. Always a valid index of [wallet].
+         */
+        val activeAccount: Int = 0,
+    ) : WalletState {
+        /** Address of the active account. */
+        val activeAddress: String get() = wallet.addressOf(activeAccount)
+    }
 }

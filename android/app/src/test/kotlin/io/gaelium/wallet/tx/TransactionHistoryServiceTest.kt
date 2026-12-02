@@ -4,7 +4,6 @@ import io.gaelium.wallet.electrum.ConnectionFactory
 import io.gaelium.wallet.electrum.ElectrumSubscriptionClient
 import io.gaelium.wallet.electrum.MockClientTransport
 import io.gaelium.wallet.network.pool.ServerPool
-import io.gaelium.wallet.network.pool.ServerPoolPersistence
 import io.gaelium.wallet.network.tls.ServerFingerprint
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -73,12 +72,7 @@ class TransactionHistoryServiceTest {
     }
 
     private fun stubPool() = ServerPool(
-        listOf(ServerFingerprint("stub", 50002, ByteArray(32))),
-        object : ServerPoolPersistence {
-            private var idx: Int? = 0
-            override fun getPrimaryIndex(): Int? = idx
-            override fun setPrimaryIndex(index: Int) { idx = index }
-        },
+        listOf(ServerFingerprint("stub", 50002, ByteArray(32)))
     )
 
     private val stubFactory = object : ConnectionFactory {

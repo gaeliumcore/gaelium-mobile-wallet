@@ -1,7 +1,6 @@
 package io.gaelium.wallet.electrum
 
 import io.gaelium.wallet.network.pool.ServerPool
-import io.gaelium.wallet.network.pool.ServerPoolPersistence
 import io.gaelium.wallet.network.tls.ServerFingerprint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -12,10 +11,6 @@ import java.net.Socket
 
 class ElectrumClientRetryTest {
 
-    private class InMemoryPersistence(private var index: Int? = null) : ServerPoolPersistence {
-        override fun getPrimaryIndex(): Int? = index
-        override fun setPrimaryIndex(index: Int) { this.index = index }
-    }
 
     private val testServers = listOf(
         ServerFingerprint("host0", 50002, ByteArray(32) { 0 }),
@@ -45,7 +40,7 @@ class ElectrumClientRetryTest {
 
     @Test
     fun `connects on first try when server is available`() {
-        val pool = ServerPool(testServers, InMemoryPersistence(index = 0))
+        val pool = ServerPool(testServers)
         val factory = MockConnectionFactory(failCount = 0)
         val client = ElectrumClient(pool, factory)
 
@@ -57,7 +52,7 @@ class ElectrumClientRetryTest {
 
     @Test
     fun `retries once on same server then succeeds`() {
-        val pool = ServerPool(testServers, InMemoryPersistence(index = 0))
+        val pool = ServerPool(testServers)
         val factory = MockConnectionFactory(failCount = 1)
         val client = ElectrumClient(pool, factory)
 
@@ -71,7 +66,7 @@ class ElectrumClientRetryTest {
 
     @Test
     fun `fails over to next server after 2 consecutive failures`() {
-        val pool = ServerPool(testServers, InMemoryPersistence(index = 0))
+        val pool = ServerPool(testServers)
         val factory = MockConnectionFactory(failCount = 2)
         val client = ElectrumClient(pool, factory)
 
@@ -86,7 +81,7 @@ class ElectrumClientRetryTest {
 
     @Test
     fun `fails over through multiple servers`() {
-        val pool = ServerPool(testServers, InMemoryPersistence(index = 0))
+        val pool = ServerPool(testServers)
         // Fail 4 times: host0 x2, host1 x2, then succeed on host2
         val factory = MockConnectionFactory(failCount = 4)
         val client = ElectrumClient(pool, factory)
@@ -103,7 +98,7 @@ class ElectrumClientRetryTest {
 
     @Test
     fun `throws when all servers exhausted`() {
-        val pool = ServerPool(testServers, InMemoryPersistence(index = 0))
+        val pool = ServerPool(testServers)
         val factory = MockConnectionFactory(failCount = 999)
         val client = ElectrumClient(pool, factory)
 
@@ -117,7 +112,7 @@ class ElectrumClientRetryTest {
 
     @Test
     fun `custom retries per server and max attempts`() {
-        val pool = ServerPool(testServers, InMemoryPersistence(index = 0))
+        val pool = ServerPool(testServers)
         val factory = MockConnectionFactory(failCount = 999)
         val client = ElectrumClient(
             pool, factory,

@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.gaelium.wallet.GaeliumApplication
 import io.gaelium.wallet.state.WalletStateHolder
+import io.gaelium.wallet.wallet.WalletException
 import io.gaelium.wallet.ui.common.MIN_PASSWORD_LENGTH
 import io.gaelium.wallet.ui.common.zeroAll
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +22,10 @@ class ImportWalletViewModel(
 
     private val _uiState = MutableStateFlow<ImportWalletUiState>(ImportWalletUiState.Idle)
     val uiState: StateFlow<ImportWalletUiState> = _uiState.asStateFlow()
+
+    /** True after a success that replaced a stored wallet (kept as previous). */
+    var previousWalletKept: Boolean = false
+        private set
 
     fun import(name: String, wif: CharArray, password: CharArray, confirm: CharArray) {
         // Defensive validation — screen also validates via button state,
@@ -50,8 +55,14 @@ class ImportWalletViewModel(
 
         viewModelScope.launch {
             try {
+                val replacing = walletStateHolder.hasPersisted()
+                // Replaces a stored wallet only if the replacement screen
+                // issued an authorization; otherwise AlreadyExists.
                 walletStateHolder.importFromWif(wif, name.trim(), password)
+                previousWalletKept = replacing
                 _uiState.value = ImportWalletUiState.Success
+            } catch (_: WalletException.AlreadyExists) {
+                _uiState.value = ImportWalletUiState.Error(NOT_CONFIRMED_MESSAGE)
             } catch (_: IllegalArgumentException) {
                 _uiState.value = ImportWalletUiState.Error("Invalid private key")
             } catch (_: Exception) {
@@ -62,7 +73,14 @@ class ImportWalletViewModel(
         }
     }
 
+    override fun onCleared() {
+        super.onCleared()
+        walletStateHolder.clearReplacementAuthorization()
+    }
+
     companion object {
+        internal const val NOT_CONFIRMED_MESSAGE =
+            "Replacing the current wallet was not confirmed. Go back and confirm first."
 
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {

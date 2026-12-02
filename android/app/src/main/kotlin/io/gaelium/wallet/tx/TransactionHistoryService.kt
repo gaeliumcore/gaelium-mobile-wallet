@@ -11,7 +11,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -166,12 +165,13 @@ class TransactionHistoryService(
         var firstOther: String? = null
         for (output in vout) {
             val obj = output.jsonObject
-            val valueSats = (obj["value"]!!.jsonPrimitive.double * 100_000_000).toLong()
+            // Exact: read from the text of the JSON number, no double.
+            val valueSats = Amounts.serverGaelToSats(obj["value"]!!.jsonPrimitive.content)
             val addr = extractOutputAddress(obj)
             if (addr == ourAddress) {
-                toUs += valueSats
+                toUs = Amounts.add(toUs, valueSats)
             } else {
-                toOthers += valueSats
+                toOthers = Amounts.add(toOthers, valueSats)
                 if (firstOther == null) firstOther = addr
             }
         }
@@ -249,7 +249,7 @@ class TransactionHistoryService(
 
         if (vin.any { it.jsonObject.containsKey("coinbase") }) return 0L
 
-        val totalOutputSats = vout.sumOf { (it.jsonObject["value"]!!.jsonPrimitive.double * 100_000_000).toLong() }
+        val totalOutputSats = Amounts.sumOf(vout) { Amounts.serverGaelToSats(it.jsonObject["value"]!!.jsonPrimitive.content) }
 
         return try {
             val totalInputSats = coroutineScope {
@@ -259,11 +259,11 @@ class TransactionHistoryService(
                         val prevIdx = input.jsonObject["vout"]?.jsonPrimitive?.content?.toIntOrNull() ?: return@async 0L
                         val parentTx = fetchVerboseTx(prevTxid)
                         val parentOut = parentTx["vout"]!!.jsonArray[prevIdx].jsonObject
-                        (parentOut["value"]!!.jsonPrimitive.double * 100_000_000).toLong()
+                        Amounts.serverGaelToSats(parentOut["value"]!!.jsonPrimitive.content)
                     }
                 }.awaitAll()
-            }.sum()
-            if (totalInputSats > 0) totalInputSats - totalOutputSats else entry?.fee ?: -1L
+            }.let { Amounts.sum(it) }
+            if (totalInputSats > 0) Amounts.subtract(totalInputSats, totalOutputSats) else entry?.fee ?: -1L
         } catch (_: Exception) {
             entry?.fee ?: -1L
         }

@@ -9,10 +9,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonPrimitive
-import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.IOException
-import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicLong
@@ -37,6 +35,12 @@ class ElectrumClient(
     private val connectionFactory: ConnectionFactory,
     private val retriesPerServer: Int = RETRIES_PER_SERVER,
     private val maxTotalAttempts: Int = MAX_TOTAL_ATTEMPTS,
+    /**
+     * Where the blocking socket I/O runs. Always Dispatchers.IO in the
+     * application; unit tests pass their test dispatcher so that no real
+     * thread outlives a test.
+     */
+    private val ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
 ) {
 
     private val requestIdCounter = AtomicLong(0)
@@ -97,7 +101,7 @@ class ElectrumClient(
      * @throws ElectrumException on any error
      */
     suspend fun call(method: String, params: JsonElement): JsonElement =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val requestId = requestIdCounter.incrementAndGet()
             val request = ElectrumRequest(
                 id = requestId,
@@ -110,7 +114,9 @@ class ElectrumClient(
             val socket = connectWithRetry()
             try {
                 val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
-                val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+                // Bounded in size: a line beyond 8 MiB is refused and the
+                // socket is closed by the finally below.
+                val reader = BoundedLineReader(socket.getInputStream())
 
                 try {
                     writer.write(requestLine)

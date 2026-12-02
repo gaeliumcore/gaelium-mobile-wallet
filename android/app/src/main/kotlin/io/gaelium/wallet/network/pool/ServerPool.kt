@@ -2,94 +2,94 @@ package io.gaelium.wallet.network.pool
 
 import io.gaelium.wallet.network.tls.ServerFingerprint
 import io.gaelium.wallet.network.tls.TrustedFingerprints
-import kotlin.random.Random
 
 /**
- * Sticky-primary server pool with session-scoped failover.
+ * Session-ordered server pool with failover.
  *
  * **Strategy:**
- * - On first launch a random primary is assigned and persisted so that
- *   different wallets naturally distribute load across servers.
- * - All requests go to the primary until the caller reports a failure
- *   via [markFailure].
- * - On failure the pool advances to the next server in list order
- *   (wrap-around). If all servers have been tried the pool signals
- *   exhaustion by returning `null`.
- * - Failover is session-scoped: restarting the app (or calling
- *   [resetToPrimary]) retries the persisted primary first.
+ * - At each launch the servers are measured ([ServerProber]); the fastest
+ *   becomes the primary for the session and the others back it up in
+ *   order of speed ([applyRanking]). Nothing is persisted: there is no
+ *   longer a primary drawn at random and kept forever.
+ * - Until a ranking is applied (or if no server answered the probe), the
+ *   order is the list order.
+ * - All requests go to the current server until the caller reports a
+ *   failure via [markFailure], which advances to the next server of the
+ *   session order (wrap-around). Once every server has been tried the
+ *   pool signals exhaustion by returning `null` (unchanged behaviour).
  *
  * **Important:** This class performs NO network I/O. It is a pure state
- * machine. The caller ([ElectrumClient]) is responsible for making
- * connections, catching failures, and calling [markFailure] / retry.
+ * machine, shared by the request client and the subscription client.
  */
 class ServerPool(
     private val servers: List<ServerFingerprint> = TrustedFingerprints.ALL_NODES,
-    private val persistence: ServerPoolPersistence,
-    private val random: Random = Random.Default,
 ) {
     init {
         require(servers.isNotEmpty()) { "Server list must not be empty" }
     }
 
-    /** Persisted primary index, assigned once on first launch. */
-    val primaryIndex: Int
+    /** Server indices in session order: primary first. */
+    private var order: List<Int> = servers.indices.toList()
+    private var position = 0
+    private var failCount = 0
 
-    /** The persisted primary server. */
-    val primaryServer: ServerFingerprint
-        get() = servers[primaryIndex]
+    /** Index (in the server list) of the session primary. */
+    val primaryIndex: Int @Synchronized get() = order[0]
 
-    // --- Session state (in-memory, not persisted) ---
-
-    private var _currentIndex: Int
-    private var _failCount: Int = 0
+    /** The session primary. */
+    val primaryServer: ServerFingerprint get() = servers[primaryIndex]
 
     /** Index of the server currently in use for this session. */
-    val currentIndex: Int get() = _currentIndex
+    val currentIndex: Int @Synchronized get() = order[position]
 
     /** True if the session has failed over from the primary. */
-    val failoverActive: Boolean get() = _currentIndex != primaryIndex
+    val failoverActive: Boolean @Synchronized get() = position != 0
 
-    init {
-        val persisted = persistence.getPrimaryIndex()
-        if (persisted != null && persisted in servers.indices) {
-            primaryIndex = persisted
-        } else {
-            primaryIndex = random.nextInt(servers.size)
-            persistence.setPrimaryIndex(primaryIndex)
-        }
-        _currentIndex = primaryIndex
-    }
+    /** The servers in session order (primary first). */
+    @Synchronized
+    fun sessionOrder(): List<ServerFingerprint> = order.map { servers[it] }
+
+    /** Return the server to use for the current request. */
+    @Synchronized
+    fun currentServer(): ServerFingerprint = servers[order[position]]
 
     /**
-     * Return the server to use for the current request.
-     */
-    fun currentServer(): ServerFingerprint = servers[_currentIndex]
-
-    /**
-     * Report that the current server failed. Advances to the next
-     * server in the list (wrapping around).
+     * Report that the current server failed. Advances to the next server
+     * of the session order (wrapping around).
      *
-     * @return the next server to try, or `null` if all servers in the
-     *         pool have been exhausted during this session (full cycle
-     *         back to primary).
+     * @return the next server to try, or `null` if all servers in the pool
+     *         have been exhausted during this session.
      */
+    @Synchronized
     fun markFailure(): ServerFingerprint? {
-        _failCount++
-        if (_failCount >= servers.size) {
-            // Every server has been tried once — pool exhausted.
+        failCount++
+        if (failCount >= servers.size) {
+            // Every server has been tried once: pool exhausted.
             return null
         }
-        _currentIndex = (_currentIndex + 1) % servers.size
-        return servers[_currentIndex]
+        position = (position + 1) % servers.size
+        return servers[order[position]]
+    }
+
+    /** Back to the session primary, failover state cleared. */
+    @Synchronized
+    fun resetToPrimary() {
+        position = 0
+        failCount = 0
     }
 
     /**
-     * Reset to the persisted primary server. Clears all session
-     * failover state. Typically called on app restart or when the
-     * user explicitly wants to retry the primary.
+     * Install the order measured at launch: [fastestFirst] holds the
+     * indices of the servers that answered, fastest first. They become the
+     * primary and its first backups; servers that did not answer come last,
+     * in list order. An empty ranking (no server answered) changes nothing.
      */
-    fun resetToPrimary() {
-        _currentIndex = primaryIndex
-        _failCount = 0
+    @Synchronized
+    fun applyRanking(fastestFirst: List<Int>) {
+        val ranked = fastestFirst.filter { it in servers.indices }.distinct()
+        if (ranked.isEmpty()) return
+        order = ranked + servers.indices.filter { it !in ranked }
+        position = 0
+        failCount = 0
     }
 }
